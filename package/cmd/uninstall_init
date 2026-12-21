@@ -1,0 +1,7 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# 卸载前钩子：趁应用文件还在，先停掉守护进程。
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+"$here/main" stop >/dev/null 2>&1 || true
+exit 0

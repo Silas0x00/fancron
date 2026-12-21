@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""fanprep —— fancron 的特权准备（以 root 运行，安装/升级/启动时调用）。
+
+做四件事：
+
+  1. 把一次性特权助手装成 root 拥有的 /usr/local/lib/fancron/fanctl；
+  2. 写 /etc/sudoers.d/fancron 白名单：包用户只能执行那一个助手的固定参数；
+  3. 清掉 1.0.4 之前那个常驻 root 的 fancron-helper.service；
+  4. 把配置目录、运行目录和 target 目录的归属交给包用户。
+
+为什么用「一次性脚本 + sudoers 白名单」，而不是常驻 root 服务：
+
+  fnOS 的上架规范明令「Web 服务、后台监听进程长期以 root 运行的应用不能上架」，
+  同时官方权限文档又给出 Root 模式的正确用法 —— 生命周期脚本做特权准备，
+  长期运行的服务用 runuser 降到包用户。
+
+  这套结构正好对上：
+
+    root 生命周期脚本  →  装助手 + 写 sudoers（特权只存在这一瞬间）
+    包用户守护进程    →  对外提供 Web 服务，不碰 root
+    切档那一刻        →  sudo 白名单调用助手，助手写配置重启服务后立刻退出
+
+为什么这个脚本和助手源码都放在 cmd/ 目录里：
+
+  fnOS 把应用包解成两棵树 —— cmd/ 下的生命周期脚本由应用中心以 root 持有并
+  以 root 执行；而 app/（app.tgz）解出来的是包用户所有的文件。所以「需要以
+  root 信任的代码」必须放在 cmd/：放在 app/ 里会因为属主是包用户而被安全检查
+  拒掉 —— 那正是 1.0.5 在真机上装不上助手的原因。
+
+安全边界：
+
+  * 助手装完是 root 拥有、0755、放在 /usr/local/lib，包用户改不了，
+    所以「允许包用户 sudo 执行它」不构成提权。
+  * sudoers 只放行固定参数（get / set 1 / set 2 / ping），不做通配。
+  * 安装前会校验助手源码必须 root 拥有且组/其他用户不可写，
+    否则包用户能改它再让 root 执行。
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+#: 助手的安装目标（root 拥有，包用户改不了）。
+HELPER_DIR = "/usr/local/lib/fancron"
+HELPER_PATH = os.path.join(HELPER_DIR, "fanctl")
+
+#: sudoers 白名单。
+SUDOERS_DIR = "/etc/sudoers.d"
+SUDOERS_PATH = os.path.join(SUDOERS_DIR, "fancron")
+
+#: 1.0.4 之前的常驻 root 服务，现在不需要了。
+LEGACY_SERVICE = "/etc/systemd/system/fancron-helper.service"
+LEGACY_SOCKET = "/tmp/fancron-helper.sock"
+
+#: 安装日志。生命周期脚本的临时日志会被应用中心收走，这里留一份能翻的。
+LOG_FILE = "/var/log/fancron-install.log"
+
+
+def log(message):
+    line = "fanprep: %s" % message
+    print(line, file=sys.stderr, flush=True)
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as handle:
+            stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            handle.write("%s - %s\n" % (stamp, line))
+    except OSError:
+        pass
+
+
+def sudoers_body(user):
+    """sudoers 白名单。
+
+    只放行这一个助手的四条固定命令，不写通配符 —— 包用户能做的事就这四件。
+    """
+    return (
+        "# fancron —— 特权通道白名单，由应用安装时生成\n"
+        "# 只有 %s 这个包用户能执行下面这个一次性助手，\n"
+        "# 而且只能执行这四条固定命令。助手是 root 拥有的，包用户改不了。\n"
+        "%s ALL=(root) NOPASSWD: %s get, %s set 1, %s set 2, %s ping\n"
+        % (user, user, HELPER_PATH, HELPER_PATH, HELPER_PATH, HELPER_PATH)
+    )
+
+
+def manual_hint(source=""):
+    """给管理员看的手动安装步骤。自动装不上时至少还有条路。"""
+    source = source or os.path.join(HERE, "fanctl")
+    return (
+        "请用管理员身份手动执行：\n"
+        "  sudo install -d -m 0755 -o root -g root %s\n"
+        "  sudo install -m 0755 -o root -g root %s %s\n"
+        "  sudo sh -c 'cat > %s' <<'EOF'\n"
+        "%s\n"
+        "  EOF\n"
+        "  sudo chmod 0440 %s"
+        % (HELPER_DIR, source, HELPER_PATH, SUDOERS_PATH,
+           sudoers_body("fancron").strip(), SUDOERS_PATH)
+    )
+
+
+def helper_candidates(appdest):
+    """助手源码的候选位置，按可信度排序。
+
+    cmd/fanctl 优先：应用中心把 cmd/ 以 root 持有，属主可信。
+    appdest/server/fanctl.py 是备选：它在 app.tgz 里，属主是包用户，
+    只有在它本来就是 root 拥有时才能用。
+    """
+    return [
+        os.path.join(HERE, "fanctl"),
+        os.path.join(appdest, "server", "fanctl.py"),
+    ]
+
+
+def pick_helper_source(appdest, allow_user_owned_source=False):
+    """挑一个可信的助手源码。挑不到就抛错。"""
+    problems = []
+    for candidate in helper_candidates(appdest):
+        if not os.path.isfile(candidate):
+            problems.append("%s：不存在" % candidate)
+            continue
+        info = os.stat(candidate)
+        if info.st_uid != 0 or (info.st_mode & 0o022):
+            if not allow_user_owned_source:
+                problems.append("%s：不是 root 拥有或对组/其他用户可写" % candidate)
+                continue
+            log("警告：助手源码 %s 不是 root 拥有 —— 仅在管理员明确指定时继续"
+                % candidate)
+        return candidate
+    raise RuntimeError("没有可用的助手源码（%s）" % "；".join(problems))
+
+
+def install_helper(source):
+    """把助手装成 root 拥有的可执行文件。"""
+    os.makedirs(HELPER_DIR, mode=0o755, exist_ok=True)
+    shutil.chown(HELPER_DIR, "root", "root")
+    os.chmod(HELPER_DIR, 0o755)
+
+    with open(source, "rb") as handle:
+        payload = handle.read()
+
+    temp = HELPER_PATH + ".tmp"
+    with open(temp, "wb") as handle:
+        handle.write(payload)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.chmod(temp, 0o755)
+    shutil.chown(temp, "root", "root")
+    os.replace(temp, HELPER_PATH)
+    log("已安装特权助手 %s（源：%s）" % (HELPER_PATH, source))
+
+    # 装完当场自检：能跑才算装好。
+    result = subprocess.run([HELPER_PATH, "ping"], capture_output=True,
+                            text=True, timeout=20)
+    if result.returncode != 0:
+        log("警告：助手自检未通过：%s" % ((result.stderr or "").strip()[:200]
+                                          or (result.stdout or "").strip()[:200]))
+    else:
+        log("助手自检通过：%s" % (result.stdout or "").strip()[:120])
+
+
+def install_sudoers(user):
+    """写 sudoers 白名单。语法不过就不装 —— 装坏了会锁死整台机器的 sudo。"""
+    os.makedirs(SUDOERS_DIR, mode=0o755, exist_ok=True)
+    temp = os.path.join(SUDOERS_DIR, ".fancron.tmp")
+    with open(temp, "w", encoding="utf-8") as handle:
+        handle.write(sudoers_body(user))
+        handle.flush()
+        os.fsync(handle.fileno())
+    shutil.chown(temp, "root", "root")
+    os.chmod(temp, 0o440)
+
+    visudo = shutil.which("visudo")
+    if visudo:
+        result = subprocess.run([visudo, "-c", "-f", temp], capture_output=True,
+                                text=True, timeout=20)
+        if result.returncode != 0:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+            raise RuntimeError("sudoers 语法校验失败：%s"
+                               % ((result.stderr or "").strip()[:200] or "未知错误"))
+    else:
+        log("警告：找不到 visudo，跳过 sudoers 语法校验")
+
+    os.replace(temp, SUDOERS_PATH)
+    log("已写入 sudoers 白名单 %s" % SUDOERS_PATH)
+
+    try:
+        with open("/etc/sudoers", "r", encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+        if "sudoers.d" not in text:
+            log("警告：/etc/sudoers 里没有 include sudoers.d，白名单可能不生效")
+    except OSError as exc:
+        log("警告：读不了 /etc/sudoers：%s" % exc)
+
+
+def remove_legacy_service():
+    """清掉 1.0.4 那个常驻 root 的 fancron-helper.service。"""
+    if os.path.exists(LEGACY_SERVICE):
+        subprocess.run(["systemctl", "stop", "fancron-helper"],
+                       capture_output=True, timeout=30)
+        subprocess.run(["systemctl", "disable", "fancron-helper"],
+                       capture_output=True, timeout=30)
+        try:
+            os.unlink(LEGACY_SERVICE)
+        except OSError as exc:
+            log("警告：删除旧服务文件失败：%s" % exc)
+        subprocess.run(["systemctl", "daemon-reload"], capture_output=True, timeout=30)
+        log("已移除旧的常驻 root 服务 fancron-helper.service")
+    if os.path.exists(LEGACY_SOCKET):
+        try:
+            os.unlink(LEGACY_SOCKET)
+        except OSError:
+            pass
+
+
+def fix_ownership(appdest, etc, var, user, group):
+    """把守护进程要写的地方交给包用户。
+
+    target 目录本身也要交出去：网关只认 target 目录下的 app.sock，
+    守护进程（包用户）得能在那儿建这个 socket。
+    子目录和文件仍归 root，包用户只读。
+    """
+    for path in (etc, var):
+        if not path:
+            continue
+        os.makedirs(path, exist_ok=True)
+        shutil.chown(path, user, group)
+        os.chmod(path, 0o755)
+        for root, dirs, files in os.walk(path):
+            for name in dirs + files:
+                target = os.path.join(root, name)
+                try:
+                    shutil.chown(target, user, group)
+                except OSError:
+                    pass
+    if appdest and os.path.isdir(appdest):
+        shutil.chown(appdest, user, group)
+    log("已把 %s / %s / %s 交给 %s" % (etc, var, appdest, user))
+
+
+def default_appdest():
+    """脚本在 cmd/ 下，上一级是应用根目录，target 在应用根目录下。"""
+    return os.path.join(os.path.dirname(HERE), "target")
+
+
+def resolve_user_group(user, group):
+    """用户组取不到就用该用户的主组。"""
+    if user and not group:
+        try:
+            group = pwd.getpwnam(user).pw_gid
+        except KeyError:
+            group = None
+    return user, group
+
+
+def main():
+    parser = argparse.ArgumentParser(description="fancron 特权准备")
+    parser.add_argument("--appdest", default="")
+    parser.add_argument("--etc", default="")
+    parser.add_argument("--var", default="")
+    parser.add_argument("--user", default=os.environ.get("TRIM_USERNAME", "fancron"))
+    parser.add_argument("--group", default=os.environ.get("TRIM_GROUPNAME", ""))
+    parser.add_argument("--allow-user-owned-source", action="store_true",
+                        help="允许安装非 root 拥有的助手源码（仅供管理员手动执行）")
+    args = parser.parse_args()
+
+    if os.geteuid() != 0:
+        print("fanprep: 需要 root 权限。请用管理员身份手动执行这个脚本。",
+              file=sys.stderr)
+        return 1
+
+    appdest = args.appdest or os.environ.get("TRIM_APPDEST") or default_appdest()
+    # etc/var 在官方布局里是应用根目录下的兄弟符号链接，不在 target 里。
+    # 本脚本自己就住在 <应用根>/cmd/ 下，所以应用根目录可以直接推出来 ——
+    # 管理员手动执行时没有 TRIM_* 环境变量，只能靠这个。
+    app_root = os.path.dirname(HERE)
+    etc = args.etc or os.environ.get("TRIM_PKGETC") or os.path.join(app_root, "etc")
+    var = args.var or os.environ.get("TRIM_PKGVAR") or os.path.join(app_root, "var")
+    user, group = resolve_user_group(args.user, args.group)
+
+    failures = []
+    source = None
+    try:
+        source = pick_helper_source(appdest, args.allow_user_owned_source)
+    except Exception as exc:  # noqa: BLE001
+        failures.append("选助手源码：%s" % exc)
+        log("选助手源码失败：%s" % exc)
+
+    for name, action in (
+        ("安装特权助手", (lambda: install_helper(source)) if source else None),
+        ("写入 sudoers 白名单", lambda: install_sudoers(user)),
+        ("清理旧的常驻 root 服务", lambda: remove_legacy_service()),
+        ("修正目录归属", lambda: fix_ownership(appdest, etc, var, user, group)),
+    ):
+        if action is None:
+            continue
+        try:
+            action()
+        except Exception as exc:  # noqa: BLE001
+            failures.append("%s：%s" % (name, exc))
+            log("失败 —— %s：%s" % (name, exc))
+
+    if failures:
+        print("fanprep: 以下步骤失败：", file=sys.stderr)
+        for item in failures:
+            print("  - %s" % item, file=sys.stderr)
+        print(manual_hint(source or ""), file=sys.stderr)
+        return 1
+    log("特权准备完成")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

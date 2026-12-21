@@ -1,0 +1,17 @@
+appname               = com.silasspace.fancron
+version               = 0.4.1
+display_name          = 风扇模式定时
+desc                  = 让 NAS 风扇不再嘈杂。按时间段自动切换静音 / 均衡档位，睡觉时静音降噪，白天均衡保散热。默认 22:00-08:00 静音、其余均衡，安装即用。支持自定义多条时间表、24 小时时段表盘、手动临时切换、温度曲线与切换记录回溯。
+platform              = all
+os_min_version        = 1.1.3100
+source                = thirdparty
+maintainer            = silas
+maintainer_url        = https://github.com/Silas0x00
+distributor           = silas
+desktop_uidir         = ui
+desktop_applaunchname = com.silasspace.fancron.main
+ctl_stop              = true
+checkport             = false
+disable_authorization_path = true
+changelog             = 0.4.1：切换记录接口与页面统一按最近 200 条，与磁盘保留条数一致。
+checksum              =

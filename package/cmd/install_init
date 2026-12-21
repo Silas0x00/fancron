@@ -1,0 +1,4 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# 安装前钩子：应用文件还没落地，没有要准备的东西。
+exit 0

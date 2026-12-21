@@ -1,0 +1,23 @@
+{
+    ".url": {
+        "com.silasspace.fancron.main": {
+            "title": "风扇模式定时",
+            "desc": "按时间自动切换 NAS 风扇档位",
+            "icon": "images/icon_{0}.png",
+            "type": "iframe",
+            "protocol": "",
+            "gatewayPrefix": "/app/com-silasspace-fancron",
+            "gatewaySocket": "app.sock",
+            "url": "/app/com-silasspace-fancron",
+            "allUsers": false,
+            "control": {
+                "accessPerm": "readonly"
+            },
+            "feature": {
+                "app": {
+                    "pageOrientation": "portrait"
+                }
+            }
+        }
+    }
+}

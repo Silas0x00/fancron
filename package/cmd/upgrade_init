@@ -1,0 +1,13 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# 升级前钩子：把现有配置备份到持久数据目录，防止升级过程出意外。
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+app_root="$(cd "$here/.." && pwd)"
+etc="${TRIM_PKGETC:-$app_root/etc}"
+var="${TRIM_PKGVAR:-$app_root/var}"
+mkdir -p "$var" 2>/dev/null
+if [ -r "$etc/config.json" ]; then
+    cp -f "$etc/config.json" "$var/config.backup.json" 2>/dev/null || true
+fi
+exit 0

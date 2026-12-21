@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>风扇模式定时</title>
+<link rel="stylesheet" href="__FC_BASE__style.css" />
+<script>window.FANCRON_BASE = "__FC_BASE__";</script>
+</head>
+<body data-mode="0">
+  <div class="ambient" aria-hidden="true">
+    <span class="blob blob-a"></span>
+    <span class="blob blob-b"></span>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <defs>
+            <radialGradient id="mark-blade" cx="34%" cy="26%" r="78%">
+              <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96" />
+              <stop offset="46%" stop-color="var(--blue)" stop-opacity="0.88" />
+              <stop offset="100%" stop-color="var(--blue-deep)" stop-opacity="0.42" />
+            </radialGradient>
+            <radialGradient id="mark-hub" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9" />
+              <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+            </radialGradient>
+          </defs>
+          <g fill="url(#mark-blade)" stroke="rgba(255,255,255,0.7)" stroke-width="0.45" stroke-linejoin="round">
+            <path d="M12 12C12.2 6.8 13.4 3.4 18 2.6C22.2 1.8 22.4 6.8 18.6 9.4C15.8 10.6 13.2 11.2 12 12Z" />
+            <path d="M12 12C12.2 6.8 13.4 3.4 18 2.6C22.2 1.8 22.4 6.8 18.6 9.4C15.8 10.6 13.2 11.2 12 12Z" transform="rotate(120 12 12)" />
+            <path d="M12 12C12.2 6.8 13.4 3.4 18 2.6C22.2 1.8 22.4 6.8 18.6 9.4C15.8 10.6 13.2 11.2 12 12Z" transform="rotate(240 12 12)" />
+          </g>
+          <circle cx="12" cy="12" r="4.6" fill="url(#mark-hub)" />
+        </svg>
+      </span>
+      <h1>风扇模式定时</h1>
+      <span class="dot" id="health" aria-hidden="true"></span>
+    </div>
+    <span class="sync-state" id="sync-state" role="status" aria-live="polite">已生效</span>
+  </header>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <main>
+    <div class="col col-left">
+    <!-- ============================================ 当前状态 -->
+    <section class="hero glass" aria-labelledby="g-now">
+      <h2 class="sr-only" id="g-now">当前状态</h2>
+      <div class="hero-top">
+        <div class="rotor" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <defs>
+              <radialGradient id="blade" cx="34%" cy="26%" r="78%">
+                <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
+                <stop offset="46%" stop-color="var(--rotor-blade)" stop-opacity="0.88" />
+                <stop offset="100%" stop-color="var(--rotor-blade)" stop-opacity="0.34" />
+              </radialGradient>
+              <radialGradient id="hub" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92" />
+                <stop offset="55%" stop-color="#ffffff" stop-opacity="0.28" />
+                <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+              </radialGradient>
+            </defs>
+            <g class="rotor-blades" fill="url(#blade)" stroke="rgba(255,255,255,0.72)" stroke-width="0.5" stroke-linejoin="round">
+              <path d="M12 12C12.2 6.8 13.4 3.4 18 2.6C22.2 1.8 22.4 6.8 18.6 9.4C15.8 10.6 13.2 11.2 12 12Z" />
+              <path d="M12 12C12.2 6.8 13.4 3.4 18 2.6C22.2 1.8 22.4 6.8 18.6 9.4C15.8 10.6 13.2 11.2 12 12Z" transform="rotate(120 12 12)" />
+              <path d="M12 12C12.2 6.8 13.4 3.4 18 2.6C22.2 1.8 22.4 6.8 18.6 9.4C15.8 10.6 13.2 11.2 12 12Z" transform="rotate(240 12 12)" />
+            </g>
+            <circle cx="12" cy="12" r="4.6" fill="url(#hub)" />
+          </svg>
+        </div>
+        <div class="hero-text">
+          <span class="pill" id="mode-pill"><i class="pill-dot"></i><span id="mode-pill-text">连接中</span></span>
+          <strong class="hero-mode" id="cur-mode">—</strong>
+          <span class="hero-reason" id="cur-reason">—</span>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat">
+          <span class="k">下次切换</span>
+          <span class="v"><span id="next-switch">—</span><span class="v-sub" id="next-to"></span></span>
+        </div>
+        <div class="stat">
+          <span class="k">CPU 温度</span>
+          <span class="v" id="cpu-temp"><span class="tnum" id="cpu-temp-num">—</span><span class="tunit">°C</span></span>
+        </div>
+        <div class="stat stat-fan" id="fan-stat" hidden>
+          <span class="k">风扇转速</span>
+          <span class="v" id="fan-rpm"><span class="tnum" id="fan-rpm-num">—</span><span class="tunit">RPM</span></span>
+        </div>
+      </div>
+
+      <div class="chart" id="chart">
+        <div class="chart-head">
+          <span class="chart-title">温度曲线</span>
+          <span class="chart-meta" id="chart-meta"></span>
+        </div>
+        <div class="chart-empty" id="chart-empty" role="status">正在读取温度记录…</div>
+        <svg class="chart-svg" id="chart-svg" preserveAspectRatio="none" aria-hidden="true" hidden>
+          <defs>
+            <linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="var(--blue)" stop-opacity="0.24" />
+              <stop offset="100%" stop-color="var(--blue)" stop-opacity="0" />
+            </linearGradient>
+          </defs>
+          <path class="chart-area" id="chart-area" d=""></path>
+          <path class="chart-line" id="chart-line" d=""></path>
+          <circle class="chart-dot" id="chart-dot" r="3" cx="0" cy="0"></circle>
+        </svg>
+      </div>
+
+      <div class="notice" id="err-row" hidden>
+        <span id="err-text"></span>
+      </div>
+    </section>
+
+    <!-- ============================================ 立刻切换 -->
+    <section class="group group-switch" aria-labelledby="g-switch">
+      <h2 class="group-title" id="g-switch">立刻切换</h2>
+      <div class="tiles" id="manual-modes" role="group" aria-label="立刻切换风扇档位">
+        <button type="button" class="tile glass" data-mode="1" aria-pressed="false">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 019.5 4 8.5 8.5 0 1020 14.5z"/></svg>
+          <span class="tile-label">静音</span>
+          <span class="tile-sub">夜间降噪</span>
+        </button>
+        <button type="button" class="tile glass" data-mode="2" aria-pressed="false">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/><circle cx="12" cy="12" r="4"/></svg>
+          <span class="tile-label">均衡</span>
+          <span class="tile-sub">白天散热</span>
+        </button>
+      </div>
+
+      <div class="override glass" id="override-row" hidden>
+        <span class="override-text">手动设定保持到 <b id="override-until">—</b></span>
+        <button class="btn-glass" id="btn-auto" type="button">回到计划</button>
+      </div>
+
+    </section>
+    </div>
+
+    <div class="col col-right">
+    <!-- ============================================ 定时计划 -->
+    <section class="group group-schedule" aria-labelledby="g-schedule">
+      <h2 class="group-title" id="g-schedule">定时计划</h2>
+      <p class="group-note">时段之间互不重叠，点时间即可调整，改完立即生效。没排到的时段按<strong>均衡</strong>运行。</p>
+      <div class="notice notice-warn legacy" id="legacy-warning" role="status" hidden>
+        <span id="legacy-text"></span>
+        <button class="btn-mini" id="btn-repair" type="button">自动裁剪重叠部分</button>
+      </div>
+      <div id="rules" class="rules" role="list"></div>
+      <div class="rule-default" role="listitem" aria-label="其余未安排的时段按均衡运行">
+        <span>其余时间</span>
+        <strong>均衡（默认）</strong>
+      </div>
+      <button class="btn-add glass" id="btn-add-rule" type="button">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>添加时段</span>
+      </button>
+    </section>
+
+    <!-- ============================================ 切换记录 -->
+    <section class="group group-log" aria-labelledby="g-log">
+      <h2 class="group-title" id="g-log">切换记录</h2>
+      <div class="card glass">
+        <details id="log-box">
+          <summary id="log-title">
+            <span>最近 200 条</span>
+            <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </summary>
+          <div id="log" class="log" aria-live="polite"></div>
+        </details>
+      </div>
+    </section>
+    </div>
+  </main>
+
+  <!-- ============================================ 时段表盘（调一条规则的起止时间） -->
+  <div class="sheet-scrim" id="dial-scrim" hidden></div>
+  <section class="sheet" id="dial-sheet" role="dialog" aria-modal="true" aria-labelledby="dial-title" hidden>
+    <span class="sheet-grab" aria-hidden="true"></span>
+    <header class="sheet-head">
+      <h2 id="dial-title">调整时段</h2>
+    </header>
+
+    <div class="dial-mode">
+      <div class="seg" id="dial-mode-seg" role="group" aria-label="时段档位">
+        <span class="seg-thumb" aria-hidden="true"></span>
+        <button type="button" data-mode="1" aria-pressed="true">静音</button>
+        <button type="button" data-mode="2" aria-pressed="false">均衡</button>
+      </div>
+    </div>
+
+    <div class="dial" id="dial"></div>
+    <p class="sheet-hint">拖动圆环两端的手柄，或点时间用方向键微调</p>
+    <p class="sheet-error" id="dial-error" role="alert" hidden></p>
+
+    <footer class="sheet-foot">
+      <button class="btn-glass" id="dial-cancel" type="button">取消</button>
+      <button class="btn-glass" id="dial-allday" type="button" aria-pressed="false">全天</button>
+      <button class="btn-primary" id="dial-done" type="button">完成</button>
+    </footer>
+    <p class="sr-only" id="dial-live" aria-live="polite"></p>
+  </section>
+
+  <script src="__FC_BASE__dial.js"></script>
+  <script src="__FC_BASE__app.js"></script>
+</body>
+</html>

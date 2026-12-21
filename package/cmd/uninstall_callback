@@ -1,0 +1,35 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# 卸载后钩子：应用文件已删除，撤销特权通道并清掉运行残留。
+#
+# 留着的 sudoers 白名单等于一把能跑 root 的钥匙，必须一并删除。
+# 风扇档位不交还 fnOS —— 卸载后自然回到 fnOS 自己的 fan_gear 逻辑。
+set -u
+
+here="$(cd "$(dirname "$0")" && pwd)"
+app_root="$(cd "$here/.." && pwd)"
+appdest="${TRIM_APPDEST:-$app_root/target}"
+var="${TRIM_PKGVAR:-$app_root/var}"
+log="/var/log/fancron-uninstall.log"
+
+# 1) sudoers 白名单
+rm -f /etc/sudoers.d/fancron 2>/dev/null || true
+
+# 2) 一次性特权助手
+rm -f /usr/local/lib/fancron/fanctl /usr/local/lib/fancron/fanctl.tmp 2>/dev/null || true
+rmdir /usr/local/lib/fancron 2>/dev/null || true
+
+# 3) 1.0.4 之前的常驻 root 服务（若还在）
+if [ -f /etc/systemd/system/fancron-helper.service ]; then
+    systemctl stop fancron-helper 2>/dev/null || true
+    systemctl disable fancron-helper 2>/dev/null || true
+    rm -f /etc/systemd/system/fancron-helper.service
+    systemctl daemon-reload 2>/dev/null || true
+fi
+rm -f /tmp/fancron-helper.sock 2>/dev/null || true
+
+# 4) 守护进程残留
+rm -f "$appdest/app.sock" "$var/fancron.pid" 2>/dev/null || true
+
+printf 'fancron: 特权通道已清理\n' >> "$log" 2>/dev/null || true
+exit 0

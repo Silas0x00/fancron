@@ -1,0 +1,4 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# 配置向导后钩子：配置全在 Web 管理页里改，这里不需要动作。
+exit 0

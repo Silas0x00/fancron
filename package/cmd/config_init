@@ -1,0 +1,4 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# 配置向导前钩子：本应用没有向导字段要收集。
+exit 0

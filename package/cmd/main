@@ -1,0 +1,254 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# fancron 生命周期脚本：start / stop / status
+#
+# 权限模型（fnOS 应用中心规范）：
+#   * 安装期生命周期脚本以 root 运行（config/privilege: run-as=root），负责
+#     装一次性特权助手 + 写 sudoers 白名单，做完即退出；
+#   * 长期运行的守护进程必须降权成包用户 fancron：
+#       runuser -u "$TRIM_USERNAME" -- python3 fancron.py run ...
+#     长期以 root 对外提供 Web 服务的应用不能上架；
+#   * 只有切档那一瞬间，经 sudoers 白名单调用 /usr/local/lib/fancron/fanctl。
+#
+# 应用中心会提供的环境变量：
+#   TRIM_APPDEST / TRIM_PKGETC / TRIM_PKGVAR / TRIM_USERNAME / TRIM_GROUPNAME
+#   TRIM_TEMP_LOGFILE
+set -u
+
+APPNAME="com.silasspace.fancron"
+# 统一网关的公开路径：/app/{appname}，且不能带点（点换成短横）。
+# 必须与 app/ui/config 的 gatewayPrefix / url 一致。
+PUBLIC_PATH="/app/com-silasspace-fancron"
+APP_TITLE="风扇模式定时"
+
+here="$(cd "$(dirname "$0")" && pwd)"
+app_root="$(cd "$here/.." && pwd)"
+if [ -n "${TRIM_APPDEST:-}" ]; then
+    appdest="$TRIM_APPDEST"
+elif [ -d "$here/../target" ]; then
+    appdest="$(cd "$here/../target" && pwd)"
+else
+    appdest="$app_root"
+fi
+etc="${TRIM_PKGETC:-$app_root/etc}"
+var="${TRIM_PKGVAR:-$app_root/var}"
+log_file="$var/fancron.log"
+pid_file="$var/fancron.pid"
+# 网关只转发到 target 目录下的 app.sock，这个路径不能改。
+socket_file="$appdest/app.sock"
+daemon="$appdest/server/fancron.py"
+helper_bin="/usr/local/lib/fancron/fanctl"
+prep_script="$here/fanprep"
+python_bin="$(command -v python3 || echo /usr/bin/python3)"
+run_user="${TRIM_USERNAME:-fancron}"
+run_group="${TRIM_GROUPNAME:-fancron}"
+notice_file="${TRIM_TEMP_LOGFILE:-/dev/null}"
+
+mkdir -p "$var" "$etc" 2>/dev/null
+
+_log() {
+    printf '%s - %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$log_file" 2>/dev/null
+}
+
+_die() {
+    printf '%s: %s\n' "$APP_TITLE" "$1" >> "$notice_file"
+    _log "ERROR: $1"
+    exit 1
+}
+
+# PID 会被内核复用：光看 kill -0 不够，命令行里得真有守护进程的路径。
+_is_daemon() {
+    local pid="${1:-}"
+    [ -n "$pid" ] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    local cmdline
+    cmdline="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" || return 1
+    case "$cmdline" in
+        *"$daemon"*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# 只看包用户自己的进程（runuser 那一层是 root，不能算进去）
+_orphans() {
+    pgrep -u "$run_user" -f "$daemon" 2>/dev/null
+}
+
+# pid 文件里登记且仍然活着的守护进程 pid
+_find_pid() {
+    [ -r "$pid_file" ] || return 1
+    local stored
+    stored="$(head -n 1 "$pid_file" 2>/dev/null | tr -d '[:space:]')"
+    if _is_daemon "$stored"; then
+        printf '%s' "$stored"
+        return 0
+    fi
+    if [ -n "$stored" ]; then
+        _log "清理过期 pid 文件：pid $stored 不是本应用的守护进程"
+    fi
+    rm -f "$pid_file"
+    return 1
+}
+
+# 在运行 = 进程活着 且 socket 真的在监听。
+# 只看 pid 文件的话，进程活着但 socket 没建起来时界面会一直 502。
+_is_up() {
+    _find_pid >/dev/null 2>&1 || return 1
+    [ -S "$socket_file" ]
+}
+
+_wait_orphans_gone() {
+    local round=0
+    while [ -n "$(_orphans)" ] && [ "$round" -lt 10 ]; do
+        sleep 1
+        round=$((round + 1))
+    done
+}
+
+# 当前是 root → 用 runuser 降到包用户；本来就是包用户 → 直接启动。
+_resolve_launcher() {
+    local current target
+    current="$(id -u)"
+    target="$(id -u "$run_user" 2>/dev/null || true)"
+    if [ -n "$target" ] && [ "$target" = "$current" ]; then
+        LAUNCHER=""
+        return 0
+    fi
+    if ! command -v runuser >/dev/null 2>&1; then
+        return 1
+    fi
+    LAUNCHER="runuser -u $run_user --"
+    return 0
+}
+
+# 特权助手缺失时就地补装一次；补不上把管理员该执行的命令写清楚。
+_ensure_helper() {
+    [ -x "$helper_bin" ] && return 0
+    if [ "$(id -u)" != "0" ]; then
+        _log "特权助手缺失（$helper_bin），当前非 root 无法补装。请管理员执行：sudo python3 $prep_script --allow-user-owned-source"
+        return 1
+    fi
+    if [ ! -r "$prep_script" ]; then
+        _log "特权助手缺失，且找不到 $prep_script"
+        return 1
+    fi
+    _log "特权助手缺失，开始补装"
+    if "$python_bin" "$prep_script" \
+            --appdest "$appdest" --etc "$etc" --var "$var" \
+            --user "$run_user" --group "$run_group" >> "$log_file" 2>&1; then
+        _log "特权助手补装完成"
+        return 0
+    fi
+    _log "特权助手补装失败，档位切换不可用；详见 /var/log/fancron-install.log"
+    return 1
+}
+
+# 守护进程以包用户运行：要能写 var / etc，并且能在 target 目录里建 app.sock。
+_fix_ownership() {
+    chown -R "$run_user:$run_group" "$var" "$etc" 2>/dev/null || true
+    chmod 755 "$var" "$etc" 2>/dev/null || true
+    chown "$run_user:$run_group" "$appdest" 2>/dev/null || true
+    touch "$log_file" 2>/dev/null || true
+    chown "$run_user:$run_group" "$log_file" 2>/dev/null || true
+}
+
+start_process() {
+    if _is_up; then
+        _log "已在运行 (pid $(_find_pid))"
+        return 0
+    fi
+
+    local stray
+    for stray in $(_orphans); do
+        _log "启动前先收掉残留进程 pid $stray"
+        kill -TERM "$stray" 2>/dev/null
+    done
+    _wait_orphans_gone
+
+    [ -r "$daemon" ] || _die "找不到守护进程 $daemon"
+    [ -x "$python_bin" ] || _die "找不到 python3"
+    _resolve_launcher || _die "找不到 runuser，无法降权启动"
+
+    # 上次崩掉后 socket 可能还在，直接 bind 会失败。
+    rm -f "$socket_file" "$pid_file" 2>/dev/null
+
+    _fix_ownership
+    _ensure_helper || true
+
+    _log "启动 $APP_TITLE（以 $run_user 身份运行）"
+    # $! 是 runuser 的 pid，不是守护进程的 —— pid 文件由守护进程自己写。
+    nohup ${LAUNCHER} "$python_bin" "$daemon" run \
+        --appdest "$appdest" \
+        --etc "$etc" \
+        --var "$var" \
+        --ui "${appdest}/ui" \
+        --gateway-prefix "$PUBLIC_PATH" \
+        >> "$log_file" 2>&1 &
+    local runner=$!
+
+    local waited=0
+    while [ "$waited" -lt 25 ]; do
+        if _is_up; then
+            break
+        fi
+        if ! kill -0 "$runner" 2>/dev/null; then
+            _log "ERROR: 降权启动进程立即退出"
+            rm -f "$pid_file"
+            _die "守护进程启动即退出。多半是 target 目录属主不是包用户 $run_user，请管理员执行一次：sudo python3 $prep_script --allow-user-owned-source（详见 $log_file）"
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+
+    if ! _is_up; then
+        rm -f "$pid_file"
+        _die "守护进程起来了但 socket 没建好。请管理员执行一次：sudo python3 $prep_script --allow-user-owned-source（详见 $log_file）"
+    fi
+    _log "已启动 (pid $(_find_pid), socket=$socket_file)"
+    return 0
+}
+
+stop_process() {
+    local pid
+    if ! pid="$(_find_pid)"; then
+        rm -f "$pid_file" "$socket_file" 2>/dev/null
+        return 0
+    fi
+
+    _log "停止 pid $pid"
+    kill -TERM "$pid" 2>/dev/null
+
+    local waited=0
+    while _is_daemon "$pid" && [ "$waited" -lt 15 ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    if _is_daemon "$pid"; then
+        _log "强制结束 pid $pid"
+        kill -KILL "$pid" 2>/dev/null
+        sleep 1
+    fi
+
+    rm -f "$pid_file" "$socket_file" 2>/dev/null
+
+    local stray
+    for stray in $(_orphans); do
+        _log "清理未登记的残留进程 pid $stray"
+        kill -TERM "$stray" 2>/dev/null
+    done
+    _wait_orphans_gone
+    _log "已停止"
+    return 0
+}
+
+action="${1:-}"
+if [ "$action" = "start" ]; then
+    start_process || exit 1
+elif [ "$action" = "stop" ]; then
+    stop_process || exit 1
+elif [ "$action" = "status" ]; then
+    _is_up || exit 3
+else
+    exit 1
+fi
+exit 0

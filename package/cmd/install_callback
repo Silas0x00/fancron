@@ -1,0 +1,68 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# 安装后钩子：应用文件已就位。
+#
+# 以 root 运行时完成「特权准备」：安装一次性特权助手、写 sudoers 白名单、
+# 清掉旧服务、把 etc / var / target 的归属交给包用户；随后以包用户身份
+# 生成默认配置（已有配置不覆盖）。长期运行的守护进程由 cmd/main 降权启动。
+set -u
+
+here="$(cd "$(dirname "$0")" && pwd)"
+app_root="$(cd "$here/.." && pwd)"
+if [ -n "${TRIM_APPDEST:-}" ]; then
+    appdest="$TRIM_APPDEST"
+elif [ -d "$here/../target" ]; then
+    appdest="$(cd "$here/../target" && pwd)"
+else
+    appdest="$app_root"
+fi
+etc="${TRIM_PKGETC:-$app_root/etc}"
+var="${TRIM_PKGVAR:-$app_root/var}"
+log="${TRIM_TEMP_LOGFILE:-/var/log/fancron-install.log}"
+notice="${TRIM_TEMP_LOGFILE:-/dev/null}"
+python_bin="$(command -v python3 || echo /usr/bin/python3)"
+prep_script="$here/fanprep"
+daemon="$appdest/server/fancron.py"
+run_user="${TRIM_USERNAME:-fancron}"
+run_group="${TRIM_GROUPNAME:-fancron}"
+
+say() {
+    printf 'fancron: %s\n' "$1" >> "$log" 2>/dev/null
+}
+
+mkdir -p "$etc" "$var" 2>/dev/null
+
+[ -x "$python_bin" ] || { say "找不到 python3"; exit 1; }
+[ -r "$daemon" ] || { say "找不到守护进程 $daemon"; exit 1; }
+
+manual_cmd="sudo python3 $prep_script --allow-user-owned-source"
+
+# 1) 特权准备：只有 root 做得了；不是 root 就把管理员该执行的命令写进日志与提示。
+if [ "$(id -u)" != "0" ]; then
+    say "当前不是 root，无法安装切档要用的特权助手"
+    say "请管理员执行一次：$manual_cmd"
+    printf '风扇模式定时：切档特权通道尚未初始化，请管理员在 NAS 上执行一次：%s\n' "$manual_cmd" >> "$notice"
+elif [ -r "$prep_script" ]; then
+    if ! "$python_bin" "$prep_script" \
+            --appdest "$appdest" --etc "$etc" --var "$var" \
+            --user "$run_user" --group "$run_group" >> "$log" 2>&1; then
+        say "特权准备失败，风扇档位切换将不可用；详见 $log 与 /var/log/fancron-install.log"
+        printf '风扇模式定时：特权准备失败，风扇档位切换将不可用\n' >> "$notice"
+    fi
+else
+    say "找不到特权准备脚本 $prep_script，档位切换将不可用"
+    printf '风扇模式定时：找不到特权准备脚本，档位切换将不可用\n' >> "$notice"
+fi
+
+# 2) 默认配置：以包用户身份写，文件归属才对；runuser 不可用时退回 root。
+if command -v runuser >/dev/null 2>&1 && id "$run_user" >/dev/null 2>&1; then
+    runuser -u "$run_user" -- "$python_bin" "$daemon" init-config \
+        --appdest "$appdest" --etc "$etc" --var "$var" >> "$log" 2>&1 \
+        || "$python_bin" "$daemon" init-config \
+            --appdest "$appdest" --etc "$etc" --var "$var" >> "$log" 2>&1 || true
+else
+    "$python_bin" "$daemon" init-config \
+        --appdest "$appdest" --etc "$etc" --var "$var" >> "$log" 2>&1 || true
+fi
+
+exit 0

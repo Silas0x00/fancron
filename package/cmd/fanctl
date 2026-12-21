@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""fanctl —— fancron 的一次性特权助手（以 root 运行）。
+
+源码放在 cmd/ 目录里 —— fnOS 把 cmd/ 以 root 持有并以 root 执行，而 app.tgz
+解出来的是包用户所有的文件。特权代码必须待在可信的那一侧。
+
+安装位置：/usr/local/lib/fancron/fanctl（root:root 0755）
+安装方式：cmd/fanprep 在安装/升级/启动时复制过去。
+调用方式：包用户 fancron 经 sudoers 白名单调用，参数固定。
+
+    fanctl get        读当前档位
+    fanctl set 1      切到静音
+    fanctl set 2      切到均衡
+    fanctl ping       自检
+
+输出：stdout 一行 JSON，形如 {"ok": true, "mode": 2}
+
+设计约束（来自 fnOS 应用上架规范与官方权限文档）：
+
+  * 不用常驻 root 服务。官方明令「Web 服务、后台监听进程长期以 root 运行的应用
+    不能上架」，所以特权只存在于切档那一瞬间：脚本执行完立刻退出。
+  * 只做白名单里的这几件事，参数不合法一律拒绝。
+  * 脚本本身由 root 拥有，包用户改不了，因此 sudoers 放行它是安全的。
+  * 落地方式与 fnOS 已上架应用一致：写配置文件 + 重启拥有该配置的服务，
+    让硬件、持久化配置、服务内存缓存三者一致。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+#: fnOS 把风扇档位持久化在这里（fan_gear 字段）。
+SYSINFO_PATH = "/usr/trim/etc/trim_sysinfo.json"
+
+#: 拥有风扇档位的 fnOS 服务。它启动时会重读上面的文件并应用，
+#: 同时刷新自己的内存缓存（fnOS 界面显示的就是这个缓存）。
+SYSINFO_SERVICE = "sysinfo_service"
+
+#: 只认这两档：静音(1)、均衡(2)。性能(3) 不在定时范围内。
+VALID_MODES = (1, 2)
+
+COMMANDS = ("get", "set", "ping")
+
+
+def emit(payload, code=0):
+    """输出结果。永远是 stdout 上的一行 JSON。"""
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+    return code
+
+
+def read_sysinfo(path=SYSINFO_PATH):
+    """读 fnOS 的持久化配置。
+
+    文件不存在或不是合法 JSON 时直接报错 —— 绝不能拿一个空字典写回去，
+    那会把 fnOS 自己写进去的其他设置抹掉。
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        raise RuntimeError("找不到 %s" % path)
+    except OSError as exc:
+        raise RuntimeError("读不了 %s：%s" % (path, exc))
+    except ValueError as exc:
+        raise RuntimeError("%s 不是合法 JSON：%s" % (path, exc))
+    if not isinstance(data, dict):
+        raise RuntimeError("%s 的内容不是 JSON object" % path)
+    return data
+
+
+def write_sysinfo(data, path=SYSINFO_PATH):
+    """原子写回：先写临时文件，再 rename 覆盖。"""
+    temp = path + ".fancron.tmp"
+    try:
+        with open(temp, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, separators=(",", ":"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temp, 0o644)
+        os.replace(temp, path)
+    except OSError:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        raise
+
+
+def restart_sysinfo_service():
+    """重启拥有风扇档位的服务，让它重读配置并刷新缓存。
+
+    代价是重启期间（1-2 秒）系统信息类接口不可用。
+
+    关键是先 reset-failed：systemd 给每个服务都有一道「启动频率限制」
+    （默认 10 秒内 5 次）。超过之后单元会被拒绝再次启动，报错长这样：
+
+        Job for sysinfo_service.service failed because start of the service
+        was attempted too often.
+
+    这个状态下直接 restart 必然失败，reset-failed 把计数器清零才有下一次机会。
+    """
+    # 清掉「启动过于频繁」的计数器和 failed 状态（服务没坏过时这一步总是成功）
+    try:
+        subprocess.run(["systemctl", "reset-failed", SYSINFO_SERVICE],
+                       capture_output=True, text=True, timeout=15)
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+
+    try:
+        result = subprocess.run(
+            ["systemctl", "restart", SYSINFO_SERVICE],
+            capture_output=True, text=True, timeout=30,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        raise RuntimeError("重启 %s 失败：%s" % (SYSINFO_SERVICE, exc))
+    if result.returncode != 0:
+        detail = (result.stderr or "").strip()
+        if "attempted too often" in detail or "start request repeated" in detail:
+            raise RuntimeError(
+                "%s 处于「启动过于频繁」状态（systemd 的启动频率限制已触发，"
+                "reset-failed 后仍无法启动）" % SYSINFO_SERVICE)
+        # systemd 的报错又长又是英文，只留第一行
+        first = detail.splitlines()[0] if detail else ""
+        raise RuntimeError("重启 %s 返回 %d：%s"
+                           % (SYSINFO_SERVICE, result.returncode, first[:120]))
+
+
+def cmd_get(path=SYSINFO_PATH):
+    data = read_sysinfo(path)
+    gear = data.get("fan_gear")
+    return {"ok": True, "mode": gear if isinstance(gear, int) else None}
+
+
+def cmd_set(mode, path=SYSINFO_PATH, restart=restart_sysinfo_service):
+    data = read_sysinfo(path)
+    data["fan_gear"] = int(mode)
+    write_sysinfo(data, path)
+    try:
+        restart()
+    except Exception as exc:  # noqa: BLE001
+        # 配置写进去了，但服务没能重启 —— 硬件档位可能还是旧的。
+        # 说清楚是哪一步坏了，别让上层以为「写成功 = 生效了」。
+        return {"ok": False, "written": True,
+                "error": "配置已写入，但 %s" % exc}
+    # 回读确认，别把「写成功」当成「生效了」。
+    actual = read_sysinfo(path).get("fan_gear")
+    if actual != int(mode):
+        raise RuntimeError("写入后回读不一致：期望 %d，实际 %s" % (mode, actual))
+    return {"ok": True, "mode": int(mode), "service": "restarted"}
+
+
+def cmd_ping(path=SYSINFO_PATH):
+    data = read_sysinfo(path)
+    return {"ok": True, "ping": True, "fan_gear": data.get("fan_gear")}
+
+
+def main(argv):
+    if os.geteuid() != 0:
+        return emit({"ok": False, "error": "需要 root 权限"}, 1)
+    args = argv[1:]
+    if not args or args[0] not in COMMANDS:
+        return emit({"ok": False, "error": "用法：fanctl get | set 1|2 | ping"}, 2)
+    try:
+        if args[0] == "get":
+            if len(args) != 1:
+                raise ValueError("get 不接受参数")
+            return emit(cmd_get())
+        if args[0] == "ping":
+            if len(args) != 1:
+                raise ValueError("ping 不接受参数")
+            return emit(cmd_ping())
+        # set
+        if len(args) != 2:
+            raise ValueError("set 需要且只需要一个档位参数")
+        try:
+            mode = int(args[1])
+        except ValueError:
+            raise ValueError("档位必须是数字")
+        if mode not in VALID_MODES:
+            raise ValueError("档位只能是 1（静音）或 2（均衡）")
+        return emit(cmd_set(mode))
+    except Exception as exc:  # noqa: BLE001
+        return emit({"ok": False, "error": str(exc)}, 1)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

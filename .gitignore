@@ -1,0 +1,43 @@
+# build artifacts
+dist/
+*.fpk
+*.fpk.tmp
+*.tar.gz
+*.zip
+
+# python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+
+# os
+.DS_Store
+Thumbs.db
+.Spotlight-V100
+.Trashes
+
+# editor
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# security — never commit signing keys or certs
+developer.key
+developer.crt
+developer.csr
+*.key
+*.pem
+*.crt
+*.csr
+
+# local debug
+.temp/
+local_test/
+
+# fnos-cli 本地沙箱（内含登录令牌，别提交）
+.fnos-home/

@@ -1,0 +1,41 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# 升级后钩子：配置丢了就捡回备份（绝不覆盖还活着的配置），
+# 并刷新特权通道 —— 助手跟着版本走，sudoers 白名单也要重写一遍。
+set -u
+
+here="$(cd "$(dirname "$0")" && pwd)"
+app_root="$(cd "$here/.." && pwd)"
+if [ -n "${TRIM_APPDEST:-}" ]; then
+    appdest="$TRIM_APPDEST"
+elif [ -d "$here/../target" ]; then
+    appdest="$(cd "$here/../target" && pwd)"
+else
+    appdest="$app_root"
+fi
+etc="${TRIM_PKGETC:-$app_root/etc}"
+var="${TRIM_PKGVAR:-$app_root/var}"
+log="${TRIM_TEMP_LOGFILE:-/var/log/fancron-upgrade.log}"
+python_bin="$(command -v python3 || echo /usr/bin/python3)"
+prep_script="$here/fanprep"
+run_user="${TRIM_USERNAME:-fancron}"
+run_group="${TRIM_GROUPNAME:-fancron}"
+
+mkdir -p "$etc" 2>/dev/null
+
+if [ ! -r "$etc/config.json" ] && [ -r "$var/config.backup.json" ]; then
+    cp -f "$var/config.backup.json" "$etc/config.json" 2>/dev/null || true
+fi
+
+manual_cmd="sudo python3 $prep_script --allow-user-owned-source"
+if [ "$(id -u)" != "0" ]; then
+    printf 'fancron: 当前不是 root，无法刷新特权助手；请管理员执行一次：%s\n' "$manual_cmd" >> "$log"
+elif [ -r "$prep_script" ] && [ -x "$python_bin" ]; then
+    if ! "$python_bin" "$prep_script" \
+            --appdest "$appdest" --etc "$etc" --var "$var" \
+            --user "$run_user" --group "$run_group" >> "$log" 2>&1; then
+        printf 'fancron: 特权准备失败，风扇档位切换将不可用；详见 %s\n' "$log" >> "$log"
+    fi
+fi
+
+exit 0
