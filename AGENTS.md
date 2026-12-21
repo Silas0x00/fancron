@@ -137,6 +137,7 @@ gh release upload v0.1.0 <签名包> --clobber
 - 规则时间区间算法在 `fancfg.py` 与 `app/ui/app.js` 各有一份等价实现，改一边要同步改另一边，
   `selftest.py` 与 `selftest_temp.js` 会分别覆盖
 - 截图固定三张放 `docs/screenshots/`，README 用相对路径引用
+- `README.md` 是英文默认版，`README.zh-CN.md` 是简体中文版，两份内容同步更新
 
 ## 禁止事项
 

@@ -1,107 +1,95 @@
-# fancron · 风扇模式定时
+# fancron · Fan Mode Scheduler
 
-飞牛 NAS（fnOS）的**风扇档位定时器**：填几条「几点到几点用什么档位」，到点自动切换。
+English | [简体中文](README.zh-CN.md)
+
+A **fan gear scheduler for fnOS (Feiniu NAS)**: define a few time ranges and the fan mode you want in each, and fancron switches automatically at the boundaries.
 
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-fnOS-lightgrey.svg)](#环境要求)
+[![Platform](https://img.shields.io/badge/platform-fnOS-lightgrey.svg)](#requirements)
 
-![fancron 主界面](docs/screenshots/main.png)
+![fancron main interface](docs/screenshots/main.png)
 
-只有两档：**静音** 和 **均衡**，按时间表自动切换。
+Only two modes: **Quiet** and **Balanced**, switched automatically according to the schedule.
 
-## 目录
+## Contents
 
-- [功能](#功能)
-- [截图](#截图)
-- [环境要求](#环境要求)
-- [安装](#安装)
-- [使用说明](#使用说明)
-- [配置](#配置)
-- [切换记录](#切换记录)
-- [温度记录](#温度记录)
-- [工作原理](#工作原理)
-- [权限模型](#权限模型)
-- [健壮性与安全设计](#健壮性与安全设计)
-- [项目结构](#项目结构)
-- [开发](#开发)
-- [常见问题](#常见问题)
-- [更新日志](#更新日志)
-- [许可](#许可)
-- [声明](#声明)
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [Switch Log](#switch-log)
+- [Temperature Log](#temperature-log)
+- [How It Works](#how-it-works)
+- [Permission Model](#permission-model)
+- [Robustness & Security](#robustness--security)
+- [Project Structure](#project-structure)
+- [Development](#development)
+- [FAQ](#faq)
+- [Changelog](#changelog)
+- [License](#license)
+- [Disclaimer](#disclaimer)
 
-## 功能
+## Features
 
-- **定时计划**：把一天切成若干条互不重叠的「开始 → 结束 → 档位」时段，
-  没排到的时间段按**均衡**运行。冲突时段在编辑时就提示并禁止添加；改动即保存、立即生效。
-- **24 小时时段表盘**：拖动圆环两端的手柄（或点时间后用方向键微调）一次调好开始与结束，支持跨零点；
-  其他时段占用的弧段会在环上标出，重叠时「完成」按钮禁用并写明与哪条时段重叠。
-- **立刻切换**：静音 / 均衡 两个按钮立即生效，并保持到下一个切换点；
-  「回到计划」可以立刻交还给时间表。
-- **温度曲线**：读取 CPU 温度显示并画出最近 24 小时的曲线，历史落盘保存，重开页面或重启应用都还在；没有记录的时间段留缺口、不补 0，曲线在缺口处断开。曲线区始终展示，没曲线时区分「传感器不可用 / 数据积累中 / 接口失败」三种占位提示。
-- **风扇转速**：系统暴露 `hwmon` 的 `fan*_input` 节点时顺带显示风扇转速（只读，读不到就不显示）。
-- **切换记录**：只记档位发生变化的那一刻，磁盘保留最近 200 条，页面折叠展示最近 200 条。
-- **零外部依赖**：后端纯 Python 标准库，前端纯静态 HTML / CSS / JS；不开放 TCP 端口，只监听应用内 Unix socket。
+- **Schedule**: split the day into non-overlapping start → end → mode periods; times not covered by any period run in **Balanced**. Overlaps are flagged while editing and cannot be added; changes are saved and applied immediately.
+- **24-hour dial**: drag the two handles around the ring (or pick a time and fine-tune it with the arrow keys) to set start and end in one go, including periods that cross midnight; arcs occupied by other periods are marked on the ring, and the "Done" button is disabled with the conflicting period named if they overlap.
+- **Instant switch**: the Quiet / Balanced buttons apply immediately and stay in effect until the next scheduled switch point; "Back to schedule" returns control to the timetable at once.
+- **Temperature chart**: reads CPU temperature and plots the last 24 hours. History is persisted on disk and survives page reloads and app restarts; missing samples are left as gaps rather than filled with 0, and the line breaks at each gap. The chart area is always shown and distinguishes three placeholder states when there is no data: sensor unavailable / collecting data / API failure.
+- **Fan speed**: displays fan RPM when the system exposes `hwmon` `fan*_input` nodes (read-only; hidden when unavailable).
+- **Switch log**: records only the moment the effective mode changes; the disk keeps the latest 200 entries and the page shows the latest 200 in a collapsible section.
+- **Zero external dependencies**: the backend uses only the Python standard library, and the frontend is plain static HTML / CSS / JS; no TCP port is opened — it listens on an app-local Unix socket only.
 
-## 截图
+## Screenshots
 
-顶部是主界面：当前生效档位、下次切换时间、CPU 温度曲线、定时计划与「立刻切换」。
+The top image is the main interface: the active mode, the next switch time, the CPU temperature chart, the schedule, and the instant switches.
 
-| 24 小时时段表盘 | 手动模式与切换记录 |
+| 24-hour dial | Manual mode and switch log |
 |---|---|
-| ![时段表盘](docs/screenshots/schedule-editor.png) | ![手动切换](docs/screenshots/manual-mode.png) |
+| ![Schedule dial](docs/screenshots/schedule-editor.png) | ![Manual switch](docs/screenshots/manual-mode.png) |
 
-左图拖动圆环两端的手柄调整开始与结束时间，可一键「全天」；右图是手动临时切到静音，
-显示「到点自动回到计划」，下方展开切换记录。
-三张截图对应 `docs/screenshots/` 里的 `main.png`、`schedule-editor.png`、`manual-mode.png`。
+On the left, drag the two handles on the ring to adjust the start and end times, or use the "All day" shortcut. On the right, the fan was manually switched to Quiet: the page shows that it will return to the schedule automatically when due, with the switch log expanded below.
 
-## 环境要求
+The three screenshots are `main.png`, `schedule-editor.png`, and `manual-mode.png` in `docs/screenshots/`.
 
-- fnOS **1.1.3100** 及以上
-- 支持 fnOS 风扇档位（`fan_gear`）的机型；`x86_64` / `arm64` 均可（纯 Python 脚本，无架构相关二进制）
-- 系统自带 Python 3（只用标准库，无第三方依赖）
+## Requirements
 
-## 安装
+- fnOS **1.1.3100** or later
+- A model that supports fnOS fan gears (`fan_gear`); both `x86_64` and `arm64` work (pure Python scripts, no architecture-specific binaries)
+- Python 3 as shipped with the system (standard library only, no third-party dependencies)
 
-仓库不提交 `.fpk` 构建产物（`dist/` 已被 `.gitignore` 忽略）。两种方式取安装包：
+## Installation
 
-1. 从 [Releases](https://github.com/Silas0x00/fancron/releases) 下载已发布的
-   `com.silasspace.fancron-<版本>-all-fn.fpk`；
-2. 按「[开发](#开发)」自己打包，产物在 `dist/`。
+The repository does not commit `.fpk` build artifacts (`dist/` is ignored by `.gitignore`). There are two ways to get an installable package:
 
-Releases 里的包已用开发者证书签名，包内含 `META-INF/signature.json`、`META-INF/checksums.json`
-和 `META-INF/developer.crt`。手动安装时若提示「未经验证应用」，说明装的是无签名的本地调试包
-（`--nosign` 产物），正式发布请用签名包。
+1. Download `com.silasspace.fancron-<version>-all-fn.fpk` from [Releases](https://github.com/Silas0x00/fancron/releases);
+2. Build it yourself following [Development](#development); the output goes to `dist/`.
 
-在 fnOS 应用中心安装；也可以用 `fnos-cli`：
+Packages in Releases are signed with the developer certificate and contain `META-INF/signature.json`, `META-INF/checksums.json`, and `META-INF/developer.crt`. If manual installation reports an "unverified app", you installed an unsigned local debug build (a `--nosign` artifact); use the signed package for official releases.
+
+Install from the fnOS App Center, or use `fnos-cli`:
 
 ```bash
 fnos-cli app install-fpk dist/com.silasspace.fancron-0.4.1-all-fn.fpk --volume-id 2 --yes
 ```
 
-装完在 fnOS 桌面点「风扇模式定时」打开管理页。安装、升级、卸载时会自动准备 / 刷新 / 清理特权通道，
-**无需手动命令**。安装日志在 `/var/log/fancron-install.log`。
+After installation, open the management page from "风扇模式定时" on the fnOS desktop. Installation, upgrades, and uninstalls automatically prepare / refresh / clean up the privileged channel — **no manual commands are needed**. The install log is at `/var/log/fancron-install.log`.
 
-## 使用说明
+## Usage
 
-- **定时计划**：一条时段 = 开始时间 → 结束时间 → 档位，**时段之间互不重叠**；
-  没有时段覆盖的时间按均衡运行（列表末尾的「其余时间 → 均衡（默认）」）。跨零点的时段
-  （如 22:00 → 次日 08:00）**从开始那天算到次日结束**，列表里结束时间会标「次日」。
-- **编辑时段**：点时段上的时间打开 24 小时表盘，拖动圆环两端的手柄或点时间后用方向键微调，
-  可一键「全天」。弹层里同时可以选档位；**与其他时段重叠时直接提示重叠区间并禁用「完成 / 添加」**。
-  默认只装一条 22:00–08:00 静音时段，白天由均衡兜底，安装即用。
-- **添加时段**：默认填入当天最大的空档；全天已排满时提示先调整或删除现有时段。
-- **即改即生效**：调时间、切档位、删除、新增都不需要点保存，改完自动提交并立即生效；
-  顶栏右上角显示「保存中… / 已生效 / 未生效」，失败会回滚到上一次生效的配置。删除后可从浮层「撤销」。
-- **规则状态**：当前生效的时段标「现在生效」。
-- **立刻切换**：页面上点「静音 / 均衡」会立即生效，并**保持到下一个计划切换点**
-  （页面显示「手动设定到 HH:MM」）。**改时间表会立刻解除这次手动设定** —— 你改了计划就说明改主意了；
-  「回到计划」按钮也能立刻解除。
-- 老版本留下的重叠配置会显示一次性修复条，可点「自动裁剪重叠部分」或手动调整。
-- 页面上的修改即时生效，不用重启应用。
+- **Schedule**: one period = start time → end time → mode; **periods cannot overlap**. Times not covered by a period run in Balanced (shown as "Remaining → Balanced (default)" at the end of the list). A period that crosses midnight (e.g. 22:00 → next day 08:00) **runs from its start day through the end of the next day**; the list marks its end time as "next day".
+- **Edit a period**: click a time in a period to open the 24-hour dial, then drag the handles on the ring or select a time and fine-tune it with the arrow keys; "All day" sets the whole day in one click. The dialog also lets you pick the mode; **if the period overlaps another one, the overlap is shown and "Done / Add" is disabled**. By default only one 22:00–08:00 Quiet period is installed, with Balanced covering the rest of the day — ready out of the box.
+- **Add a period**: fills in the largest free gap of the day by default; if the whole day is already covered, you are asked to adjust or delete an existing period first.
+- **Changes apply instantly**: changing a time or mode, deleting, or adding needs no Save button; changes are submitted automatically and take effect immediately. The top-right corner shows "Saving… / Applied / Not applied", and a failure rolls back to the last applied config. A deleted period can be restored from the "Undo" toast.
+- **Rule status**: the currently active period is marked as active now.
+- **Instant switch**: clicking "Quiet / Balanced" on the page takes effect immediately and **stays in effect until the next scheduled switch point** (the page shows "manually set until HH:MM"). **Editing the schedule clears this manual override immediately** — changing the plan means you changed your mind; the "Back to schedule" button also clears it.
+- Overlapping configs left over from older versions show a one-time repair bar, where you can click "Trim overlaps automatically" or adjust manually.
+- Changes on the page take effect immediately; no app restart is needed.
 
-## 配置
+## Configuration
 
-配置存在 `$TRIM_PKGETC/config.json`（通常是 `/vol2/@appconf/fancron/config.json`）。
+Config is stored in `$TRIM_PKGETC/config.json` (usually `/vol2/@appconf/fancron/config.json`).
 
 ```json
 {
@@ -113,69 +101,62 @@ fnos-cli app install-fpk dist/com.silasspace.fancron-0.4.1-all-fn.fpk --volume-i
 }
 ```
 
-- `mode`：`1` 静音 / `2` 均衡
-- 时段之间不允许重叠：接口保存带重叠的配置会返回 400 并说明是哪两条重叠；
-  页面编辑时也会实时拦截。没有时段覆盖的时间段按均衡算
-- 守护进程仍按数组顺序匹配，但新交互下时段互不重叠，顺序不再影响结果
-- 示例里两条时段首尾相接，不算重叠；`start` 与 `end` 相同表示全天
-- 旧版本（v1 / v2）的配置会自动迁移：按星期的筛选、性能档、启停开关、双层阈值都会被丢掉
-- 配置文件损坏时**不会被静默覆盖**：原文件先改名备份为 `config.json.corrupt-<时间>`，再写默认配置
-- 非法规则不会被丢弃，页面上会标红提示
+- `mode`: `1` Quiet / `2` Balanced
+- Periods may not overlap: saving an overlapping config through the API returns 400 and names the two overlapping periods; the page also blocks it in real time. Times not covered by any period count as Balanced
+- The daemon still matches rules in array order, but with the new interaction periods never overlap, so order no longer affects the result
+- In the example the two periods are adjacent and do not overlap; equal `start` and `end` means all day
+- Legacy (v1 / v2) configs are migrated automatically: weekday filters, the performance mode, enable/disable switches, and the dual-layer thresholds are dropped
+- A corrupt config file is **never silently overwritten**: the original is renamed to `config.json.corrupt-<time>` before the default config is written
+- Invalid rules are not discarded; they are highlighted in red on the page
 
-## 切换记录
+## Switch Log
 
-存在 `$TRIM_PKGVAR/switch.log`，只记档位变化：
+Stored in `$TRIM_PKGVAR/switch.log`; only mode changes are recorded:
 
 ```
 2026-10-28 20:30:35  均衡 → 静音  按计划
 2026-10-28 08:00:02  静音 → 均衡  按计划
 ```
 
-磁盘与页面均保留最近 200 条。
+Both disk and page keep the latest 200 entries.
 
-## 温度记录
+## Temperature Log
 
-存在 `$TRIM_PKGVAR/temperature.jsonl`，每行一条采样（约每 20 秒记一次，滚动保留最近 24 小时）：
+Stored in `$TRIM_PKGVAR/temperature.jsonl`, one sample per line (roughly every 20 seconds, with a rolling window of 24 hours):
 
 ```json
 {"t": "2026-12-20T10:00:00", "cpu": 42.5}
 ```
 
-- 传感器读不到温度的时刻不写记录、不补 0：**没有记录就是没有记录**，曲线在缺口处断开，不跨缺口连线
-- 页面每 15 秒拉一次历史；没有曲线时曲线区显示占位提示，区分传感器不可用、数据积累中、接口失败
-- 文件损坏的行会被跳过，有效记录保留
+- When the sensor cannot read a temperature, nothing is recorded and nothing is filled with 0: **no record means no record**; the chart breaks at gaps and never connects across them
+- The page fetches history every 15 seconds; when there is no chart, the chart area shows a placeholder distinguishing sensor unavailable, collecting data, and API failure
+- Corrupt lines are skipped while valid records are kept
 
-## 工作原理
+## How It Works
 
-fnOS 把风扇档位持久化在 `/usr/trim/etc/trim_sysinfo.json` 的 `fan_gear` 字段。
-fancron 走的是**官方同一条路**，不需要任何登录态：
+fnOS persists the fan gear in the `fan_gear` field of `/usr/trim/etc/trim_sysinfo.json`. fancron takes the **same official path** and requires no login state:
 
 ```
-写 /usr/trim/etc/trim_sysinfo.json 的 fan_gear
-   → 重启 fnOS 的 sysinfo_service（它启动时会重读这个文件并把档位应用到硬件）
-   → 硬件档位、持久化文件、服务内存缓存三者一致
+write fan_gear in /usr/trim/etc/trim_sysinfo.json
+   → restart fnOS's sysinfo_service (on startup it re-reads this file and applies the gear to the hardware)
+   → hardware gear, persisted file, and in-memory cache stay consistent
 ```
 
-重启服务这一步是必须的：`sysinfo_service` **只在启动时**重读配置文件（实测发 SIGHUP
-不会触发重读），而 fnOS 界面显示的是它内存里的缓存。只改文件的话，硬件变了但界面
-还是旧值 —— 这正是「设置看起来没生效」最常见的原因。重启期间（1-2 秒）系统信息类
-接口不可用。
+Restarting the service is required: `sysinfo_service` re-reads the config file **only at startup** (sending SIGHUP does not trigger a reload in testing), while the fnOS UI displays its in-memory cache. If you only edit the file, the hardware changes but the UI still shows the old value — this is the most common reason a setting "doesn't seem to apply". During the restart (1–2 seconds), system-info APIs are unavailable.
 
-读档位不需要特权：直接读那个 json 就行。只有写档位需要。
+Reading the gear needs no privileges: just read the JSON file. Only writing needs privileges.
 
-## 权限模型
+## Permission Model
 
-按 fnOS《应用权限》的 Root 模式：**root 只存在于安装准备和切档那一瞬间**，长期运行
-的守护进程与 Web 服务全程以专用包用户 `fancron` 运行（`cmd/main` 用 `runuser` 降权）。
+Following the fnOS App Permissions "Root mode": **root exists only during installation preparation and the instant a gear is switched**; the long-running daemon and web service run entirely as the dedicated package user `fancron` (`cmd/main` drops privileges via `runuser`).
 
-| 谁 | 身份 | 做什么 |
+| Who | Identity | What it does |
 |---|---|---|
-| `cmd/install_callback`、`cmd/upgrade_callback`、`cmd/uninstall_callback` | root（生命周期脚本） | 装 / 刷新 / 清理特权助手与 sudoers 白名单、修目录归属，执行完即退出 |
-| `cmd/main` 起的守护进程 | 包用户 `fancron` | 算时间表、跑 Web 服务、读温度、读档位。**全程不碰 root** |
-| `/usr/local/lib/fancron/fanctl` | root | 写 `trim_sysinfo.json` + 重启 `sysinfo_service`。执行完立刻退出 |
+| `cmd/install_callback`, `cmd/upgrade_callback`, `cmd/uninstall_callback` | root (lifecycle scripts) | Install / refresh / clean up the privileged helper and sudoers allowlist, fix directory ownership, then exit |
+| Daemon started by `cmd/main` | package user `fancron` | Computes the schedule, runs the web service, reads temperature and gear. **Never touches root** |
+| `/usr/local/lib/fancron/fanctl` | root | Writes `trim_sysinfo.json` + restarts `sysinfo_service`. Exits immediately when done |
 
-特权只存在于切档那一瞬间：包用户通过 sudoers 白名单调用一次性助手，助手以 root
-身份写配置、重启服务，然后立刻退出。白名单只放行这一个助手的固定命令：
+Privilege exists only for the instant a gear is switched: the package user calls the one-shot helper through a sudoers allowlist; the helper writes the config and restarts the service as root, then exits immediately. The allowlist permits only this helper's fixed commands:
 
 ```
 fancron ALL=(root) NOPASSWD: /usr/local/lib/fancron/fanctl get, \
@@ -183,46 +164,39 @@ fancron ALL=(root) NOPASSWD: /usr/local/lib/fancron/fanctl get, \
   /usr/local/lib/fancron/fanctl ping
 ```
 
-助手是 root 拥有、0755、放在 `/usr/local/lib`，包用户改不了 —— 所以放行它不构成提权。
-白名单没有通配符，包用户能做的事就这四件。
+The helper is owned by root, mode 0755, and lives under `/usr/local/lib`, so the package user cannot modify it — allowing it does not create a privilege-escalation path. The allowlist has no wildcards; these four commands are all the package user can run.
 
-### 安装时自动完成，无需手动命令
+### Setup Is Automatic at Install Time
 
-`config/privilege` 用 `run-as: root`，`install_callback` / `upgrade_callback` /
-`uninstall_callback` 由应用中心以 root 执行，自动完成特权助手的安装、刷新和清理。
-装完的日志在 `/var/log/fancron-install.log`。
+`config/privilege` uses `run-as: root`, and `install_callback` / `upgrade_callback` / `uninstall_callback` run as root via the App Center, automatically installing, refreshing, and cleaning up the privileged helper. The install log is at `/var/log/fancron-install.log`.
 
-如果自动准备失败（例如源码属主不是 root），仍可由管理员手动执行一次兜底：
+If automatic preparation fails (for example, because the source is not owned by root), an administrator can still run the fallback manually once:
 
 ```bash
 sudo python3 /var/apps/com.silasspace.fancron/cmd/fanprep --allow-user-owned-source
 ```
 
-`--allow-user-owned-source` 只在管理员手动执行时才有意义 —— 自动安装（install_callback）
-永远不允许安装非 root 拥有的源码。
+`--allow-user-owned-source` only makes sense when an administrator runs it manually — automatic installation (`install_callback`) never allows installing source not owned by root.
 
-### 可信代码放在 `cmd/` 里
+### Trusted Code Lives in `cmd/`
 
-fnOS 解包应用时分成两棵树：
+When fnOS unpacks an app it creates two trees:
 
-| 目录 | 来源 | 属主 |
+| Directory | Source | Owner |
 |---|---|---|
-| `cmd/`（生命周期脚本、助手源码） | 应用中心单独解 | 不属于 app.tgz |
-| `app/`（app.tgz 解出来的） | app.tgz | **包用户** |
+| `cmd/` (lifecycle scripts, helper source) | extracted separately by the App Center | not part of app.tgz |
+| `app/` (unpacked from app.tgz) | app.tgz | **package user** |
 
-需要 root 信任的代码必须放在 `cmd/` 里：
+Code that needs root's trust must live in `cmd/`:
 
-- `cmd/fanctl` —— 特权助手的源码，装机时复制到 `/usr/local/lib/fancron/fanctl`；
-- `cmd/fanprep` —— 特权准备脚本，装助手、写白名单、清旧服务、修目录归属。
+- `cmd/fanctl` — source of the privileged helper, copied to `/usr/local/lib/fancron/fanctl` at install time;
+- `cmd/fanprep` — privileged preparation script: installs the helper, writes the allowlist, cleans up the old service, and fixes directory ownership.
 
-放在 `app/` 里一定会栽在属主检查上：解出来的文件属主是包用户，root 执行的脚本会
-拒绝「不是 root 拥有的源码」（1.0.5 在真机上就是这么装不上助手的）。管理员手动执行
-时用 `--allow-user-owned-source` 放行这一次 —— 那本来就是管理员自己的决定。
+Putting it in `app/` will always fail the ownership check: extracted files are owned by the package user, and scripts executed by root reject source "not owned by root" (that is exactly why 1.0.5 failed to install the helper on real hardware). An administrator running it manually can pass `--allow-user-owned-source` to allow it once — that is the administrator's own decision.
 
-`cmd/main` 启动时会自检一次：助手不在就当场补装（run-as=root 时能补），
-补不上就在日志里写清楚要管理员执行什么。
+`cmd/main` runs a self-check at startup: if the helper is missing it installs it on the spot (possible when run-as=root); if that fails it logs exactly what the administrator needs to run.
 
-### 手动装特权通道（不想用准备脚本时）
+### Manual Privilege Channel Setup
 
 ```bash
 sudo install -d -m 0755 -o root -g root /usr/local/lib/fancron
@@ -233,130 +207,108 @@ EOF
 sudo chmod 0440 /etc/sudoers.d/fancron
 ```
 
-> 应用包里**不含**任何直连 `/usr/trim/lib/libtrim_machine.so` 的代码 —— 那是未公开
-> 接口，协议明令禁止。需要时可用仓库里的 `extra/fangear.py` 手动处理（不进包）。
+> The app package contains **no** code that directly talks to `/usr/trim/lib/libtrim_machine.so` — that is an
+> undocumented interface and explicitly forbidden by the developer agreement. If needed, use
+> `extra/fangear.py` from the repository manually (not included in the package).
 
-## 健壮性与安全设计
+## Robustness & Security
 
-- **鉴权 fail-closed**：三个 `X-Trim-*` 身份头全缺时视为本机直连（socket 是 0600，
-  只有包用户和 root 连得上）；只要出现了其中任何一个头，就必须完整通过网关身份
-  校验（userid、username 齐全且 isadmin 为真），缺一项就拒绝。
-- **请求体处理**：chunked 或超过上限的请求体会先读干净再断开连接，不让残留字节
-  变成下一个请求的起始行；非法 JSON 不会当成空对象处理。
-- **信号安全**：信号处理器只置停止标志、不做 IO；日志锁用可重入的 `RLock`。
-- **配置损坏不静默覆盖**：区分「不存在」和「损坏」；损坏时先把原文件改名备份成
-  `config.json.corrupt-<时间>` 再写默认配置；配置读写一律显式 UTF-8。
-- **一致性检查写进构建**：manifest、`app/ui/config` 的 gatewayPrefix、守护进程的
-  `APP_NAME`、`cmd/main` 的公开路径与版本号必须一致，`build.py --check` 会拦下任何
-  一处漏改；`package/` 里出现未公开的 `libtrim_machine.so` 引用也会直接报错。
+- **Fail-closed authentication**: when all three `X-Trim-*` identity headers are absent, the request is treated as a local direct connection (the socket is 0600, so only the package user and root can connect); if any one of the headers is present, the request must pass full gateway identity verification (both userid and username present, and isadmin true). Anything missing is rejected.
+- **Request body handling**: chunked or oversized request bodies are drained before the connection is closed, so leftover bytes cannot become the start line of the next request; invalid JSON is not treated as an empty object.
+- **Signal safety**: signal handlers only set a stop flag and perform no I/O; the log lock is a reentrant `RLock`.
+- **Corrupt config is never silently overwritten**: "missing" and "corrupt" are distinct states; a corrupt file is first renamed to `config.json.corrupt-<time>` before the default config is written; all config reads and writes are explicitly UTF-8.
+- **Consistency checks in the build**: manifest, `app/ui/config` gatewayPrefix, daemon `APP_NAME`, and the public path and version in `cmd/main` must all agree; `build.py --check` fails on any mismatch. A reference to the undocumented `libtrim_machine.so` under `package/` also fails the build.
 
-## 项目结构
+## Project Structure
 
 ```
 fancron/
-├── package/                  fnOS 应用源码
-│   ├── manifest              应用元数据（包名、版本、显示名……）
-│   ├── ICON.PNG              64×64 包图标
-│   ├── ICON_256.PNG          256×256 应用中心图标
+├── package/                  fnOS app source
+│   ├── manifest              app metadata (package name, version, display name, …)
+│   ├── ICON.PNG              64×64 package icon
+│   ├── ICON_256.PNG          256×256 App Center icon
 │   ├── config/
-│   │   ├── privilege         运行身份与权限声明
-│   │   └── resource          资源声明
-│   ├── cmd/                  生命周期脚本（由应用中心以 root 持有并执行）
-│   │   ├── main              start / stop / status；降权启动守护进程
+│   │   ├── privilege         run identity and permission declaration
+│   │   └── resource          resource declaration
+│   ├── cmd/                  lifecycle scripts (owned and executed by root via the App Center)
+│   │   ├── main              start / stop / status; drops privileges to start the daemon
 │   │   ├── install_* / upgrade_* / uninstall_* / config_*
-│   │   ├── fanprep           特权准备脚本（装助手、写白名单、修目录归属）
-│   │   └── fanctl            一次性特权助手（写档位 + 重启 sysinfo_service）
+│   │   ├── fanprep           privileged prep script (installs helper, writes allowlist, fixes ownership)
+│   │   └── fanctl            one-shot privileged helper (writes gear + restarts sysinfo_service)
 │   └── app/
-│       ├── server/           守护进程：fancron.py / fancfg.py / fansens.py
-│       └── ui/               Web 管理页：index.html / app.js / dial.js / style.css / images/
+│       ├── server/           daemon: fancron.py / fancfg.py / fansens.py
+│       └── ui/               web admin page: index.html / app.js / dial.js / style.css / images/
 ├── tools/
-│   ├── selftest.py           逻辑自测（含前端温度逻辑，需要 node）
+│   ├── selftest.py           logic self-test (includes frontend temperature logic; needs node)
 │   ├── selftest_temp.js
-│   ├── make_icons.py         图标生成（需要 Pillow）
-│   └── preview.py            本地预览（假后端，只看渲染效果）
+│   ├── make_icons.py         icon generation (needs Pillow)
+│   └── preview.py            local preview (fake backend, rendering only)
 ├── extra/
-│   └── fangear.py            应急手动工具（不进应用包）
-├── docs/screenshots/         README 截图（main / schedule-editor / manual-mode）
-├── build.py                  FPK 打包器 + 源码 / 产物自检
-├── .gitattributes            换行与二进制文件标记
-├── AGENTS.md                 AI 编码代理的操作与发布规范
-├── CHANGELOG.md              完整版本变更记录（唯一真源）
+│   └── fangear.py            emergency manual tool (not shipped in the app package)
+├── docs/screenshots/         README screenshots (main / schedule-editor / manual-mode)
+├── build.py                  FPK packager + source/artifact self-checks
+├── .gitattributes            line ending and binary file markers
+├── AGENTS.md                 operating and release guide for AI coding agents
+├── CHANGELOG.md              full version history (single source of truth)
 ├── LICENSE
-└── README.md
+├── README.md                 English README (default)
+└── README.zh-CN.md           简体中文 README
 ```
 
-## 开发
+## Development
 
-需要 Python 3；前端自测需要 Node.js；生成图标另需 Pillow。
+Requires Python 3; the frontend self-test needs Node.js; regenerating icons needs Pillow.
 
 ```bash
-python3 tools/selftest.py     # 逻辑自测：时段匹配、冲突检测、配置清洗、损坏恢复、版本迁移、前端温度逻辑
-python3 build.py --check      # 只做源码自检
-python3 build.py              # 打包到 dist/，自带源码与产物自检
-python3 build.py --bump       # 版本号 +1 并打包到 dist/
-python3 tools/make_icons.py   # 重新生成图标
-python3 tools/preview.py      # 本地预览界面（假后端，只看渲染效果）
-python3 tools/preview.py /app/com-silasspace-fancron   # 带网关前缀预览
+python3 tools/selftest.py     # logic self-test: schedule matching, conflict detection, config sanitizing, corrupt recovery, migration, frontend temperature logic
+python3 build.py --check      # source checks only
+python3 build.py              # build into dist/, with source and artifact self-checks
+python3 build.py --bump       # bump version by 1 and build into dist/
+python3 tools/make_icons.py   # regenerate icons
+python3 tools/preview.py      # local preview UI (fake backend, rendering only)
+python3 tools/preview.py /app/com-silasspace-fancron   # preview with gateway prefix
 ```
 
-**每次打包都要换版本号** —— fnOS 拒绝同版本覆盖安装，所以打包一律用
-`python3 build.py --bump`：它把 `package/manifest` 的 `version` 和
-`package/app/server/fancron.py` 的 `VERSION` 一起 +1（这两处是同一个版本的两份
-副本，对不上就自相矛盾，`build.py --check` 会拦下来）。
+**Bump the version every time you package** — fnOS refuses to overwrite-install the same version, so always package with `python3 build.py --bump`: it bumps `version` in `package/manifest` and `VERSION` in `package/app/server/fancron.py` together by 1 (these are two copies of the same version; if they disagree, `build.py --check` catches it).
 
-`build.py` 按 fnOS 的 `.fpk` 容器格式复刻打包（tar.gz 内含 `manifest` / `app.tgz` /
-`config/` / `cmd/` / 图标，`manifest` 里 `checksum = md5(app.tgz)`），自带源码与产物自检。
-它产出的包不带签名，等价 `fnpack build --nosign`，只用于本地调试与自检。
+`build.py` replicates fnOS's `.fpk` container format (tar.gz containing `manifest` / `app.tgz` / `config/` / `cmd/` / icons, with `checksum = md5(app.tgz)` in `manifest`) and includes source and artifact self-checks. Its output is unsigned, equivalent to `fnpack build --nosign`, and is for local debugging and self-checks only.
 
-正式发布包用 fnOS 官方 `fnpack` 生成，需要已导入开发者证书：
+Official release packages are built with fnOS's `fnpack` and require an imported developer certificate:
 
 ```bash
-fnpack cert status                 # 确认证书有效
-fnpack build -d package            # 生成签名包 <appname>.fpk 到当前目录
-fnpack build -d package --nosign   # 本地调试包
+fnpack cert status                 # confirm the certificate is valid
+fnpack build -d package            # build signed <appname>.fpk into the current directory
+fnpack build -d package --nosign   # local debug package
 ```
 
-`fnpack build` 会自动写入 `META-INF/signature.json`、`META-INF/checksums.json` 和
-`META-INF/developer.crt`。改过应用内容就要重新签名打包，开发者中心不接受无签名包。
+`fnpack build` automatically writes `META-INF/signature.json`, `META-INF/checksums.json`, and `META-INF/developer.crt`. Any change to the app content requires re-signing and re-packaging; the developer center does not accept unsigned packages.
 
-每次版本迭代都按 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/) 更新版本号。
-流程固定为：**在独立分支上开发并本地验证 → 分支上打签名测试包交给维护者实测 →
-实测通过后再合并回 `main`、推送 GitHub 并发布对应版本的 Release 与签名包 / 源码包**；
-实测发现问题则回到分支继续改，并升一个新版本号重新打包。完整规则见 [AGENTS.md](AGENTS.md)。
+Every release follows [Semantic Versioning 2.0.0](https://semver.org/). The workflow is fixed: **develop on a separate branch and verify locally → build a signed test package on the branch for the maintainer to test → after sign-off, merge back to `main`, push to GitHub, and publish the matching Release with signed and source packages**; if testing finds a problem, go back to the branch, bump the version, and rebuild. See [AGENTS.md](AGENTS.md) for the full rules.
 
-## 常见问题
+## FAQ
 
-**手动安装提示「未经验证应用」或没有签名？** 说明装的是 `build.py` 或
-`fnpack build --nosign` 产出的调试包。从 Releases 下载签名包，或按「[开发](#开发)」用
-`fnpack build` 重新签名打包。
+**Manual install says "unverified app" or there is no signature?** You installed a debug build produced by `build.py` or `fnpack build --nosign`. Download the signed package from Releases, or rebuild it with `fnpack build` following [Development](#development).
 
-**页面显示 Not Found？** 第三方应用的统一网关公开路径必须是 `/app/{appname}` 且不能带点。
-包名 `com.silasspace.fancron` 里的点换成短横，公开路径定为 `/app/com-silasspace-fancron`。
-当前版本已包含这项修复。
+**The page shows Not Found?** The unified gateway public path for third-party apps must be `/app/{appname}` with no dots. Dots in the package name `com.silasspace.fancron` are replaced with hyphens, so the public path is `/app/com-silasspace-fancron`. This fix is included in the current version.
 
-**点「静音 / 均衡」提示权限不足？** 说明特权通道没有准备好。先看安装日志
-`/var/log/fancron-install.log`；仍失败可手动执行一次兜底：
+**Clicking "Quiet / Balanced" reports insufficient permissions?** The privileged channel is not ready. Check the install log `/var/log/fancron-install.log`; if it still fails, run the one-time fallback manually:
 
 ```bash
 sudo python3 /var/apps/com.silasspace.fancron/cmd/fanprep --allow-user-owned-source
 ```
 
-**日志在哪？** 安装 `/var/log/fancron-install.log`，升级 `/var/log/fancron-upgrade.log`，
-卸载 `/var/log/fancron-uninstall.log`。
+**Where are the logs?** Install: `/var/log/fancron-install.log`; upgrade: `/var/log/fancron-upgrade.log`; uninstall: `/var/log/fancron-uninstall.log`.
 
-## 更新日志
+## Changelog
 
-完整版本记录见 [CHANGELOG.md](CHANGELOG.md)，最新发布见
-[GitHub Releases](https://github.com/Silas0x00/fancron/releases)。
+See [CHANGELOG.md](CHANGELOG.md) for the full version history, and [GitHub Releases](https://github.com/Silas0x00/fancron/releases) for the latest release.
 
-问题与建议提到 [GitHub Issues](https://github.com/Silas0x00/fancron/issues)。
+Questions and suggestions belong in [GitHub Issues](https://github.com/Silas0x00/fancron/issues).
 
-## 许可
+## License
 
-本项目以 **MIT** 许可发布，全文见 [LICENSE](LICENSE)。源文件与脚本头部带
-`SPDX-License-Identifier: MIT` 标识。
+Released under the **MIT** License; see [LICENSE](LICENSE) for the full text. Source files and scripts carry the `SPDX-License-Identifier: MIT` header.
 
-## 声明
+## Disclaimer
 
-本项目为第三方独立应用，与飞牛 NAS / fnOS 官方无隶属关系。应用包只调用 fnOS 公开的
-文件与服务接口，不含任何第三方代码，也不上传任何数据。
+This is an independent third-party app, not affiliated with Feiniu NAS / fnOS. The app package only calls fnOS public file and service interfaces, contains no third-party code, and uploads no data.
